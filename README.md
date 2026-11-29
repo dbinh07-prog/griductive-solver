@@ -1,117 +1,150 @@
 # Griductive Solver
 
-**Trạng thái tích hợp:** đã ghép GUI từ `feat/gui`, engine/loader/evaluator/dataset/runner từ `feature/engine-and-experiment`, code hiện có trên `main` và phần người 1 (DPLL, session, worker, factory). Các entry point thật được giữ nguyên, không thay bằng fixture trong test.
+![Python](https://img.shields.io/badge/Python-3.11%2B%20(tested%203.12)-blue)
+![Pygame](https://img.shields.io/badge/Pygame-2.6.1-green)
+![Solver](https://img.shields.io/badge/SAT%20Solver-Custom%20DPLL-orange)
 
-**Nhánh tích hợp:** `feature/integrate`, đã ghép encoder/agent Nhân đẩy lên `main` đến commit `66c570a`. Luồng thật GUI → session → agent → encoder → DPLL → engine đã chạy, gồm sáu core templates và hai extensions `PARITY`, `COUNT_COMPARE`. Contract, loader, evaluator và text/highlight clue đã cập nhật tương ứng.
 
-## Phân công 5 người
+**Griductive Solver** là ứng dụng trò chơi suy luận logic trên lưới N x N (N ∈ {3, 4, 5}), kết hợp tác tử suy diễn mệnh đề (Propositional Logic Agent) tự cài đặt thuật toán **DPLL SAT Solver** từ đầu bằng Python (không sử dụng thư viện SAT ngoài).
 
-| Thành viên | File/folder làm chính | Công việc |
-|---|---|---|
-| **1 — Leader** | `algorithms/dpll.py`, `game/session.py`, `game/worker.py`, `contracts/`, `docs/API.md` | DPLL SAT Solver, kiến trúc, ghép engine–encoder–agent–GUI, trace và thống kê tích hợp. **Không tổng hợp report.** |
-| **2 — Logic (Nhân)** | `logic/encoder.py`, `logic/agent.py` | CNF encoder, tự tìm hiểu và chọn ít nhất hai extensions khác nhau theo đề, Logic Agent, entailment, uniqueness. |
-| **3 — Engine và thực nghiệm** | `core/`, `validation/`, `puzzles/`, `experiments/`, `run_experiments.py` | Game Engine, loader, regions, dataset, semantic evaluator độc lập, kiểm tra puzzle và chạy benchmark. |
-| **4 — GUI** | `main.py`, `app_controller.py`, `scenes/`, `ui/`, `assets/`, `requirements.txt` | Tự thiết kế và code toàn bộ giao diện, điều khiển, highlight clue, animation và bảng kết quả. |
-| **5 — Tài liệu, không code** | `docs/QA.md`, `report/`, hướng dẫn chơi/chạy trong README | Tổng hợp report, kiểm thử thủ công, ghi lỗi, kịch bản/quay/dựng video, kiểm tra gói nộp. **Không chạy benchmark.** |
+---
 
-Mỗi người tự viết nội dung kỹ thuật và kiểm thử cho phần mình; người 5 biên tập/tổng hợp. Người 3 giao số liệu và nhận xét benchmark. Leader điều phối tích hợp; lỗi trong module nào do người sở hữu module đó sửa.
+## 1. Giới thiệu
 
-Hướng dẫn cụ thể: [người 1](docs/members/01-leader.md), [người 2](docs/members/02-logic.md), [người 3](docs/members/03-engine.md), [người 4](docs/members/04-gui.md), [người 5](docs/members/05-report.md).
+Trong mỗi màn chơi Griductive, mỗi ô trên lưới chứa một nhân vật có trạng thái ẩn là **Criminal** (Tội phạm) hoặc **Innocent** (Vô tội) kèm một manh mối có cấu trúc. Ban đầu chỉ có một số thẻ được lật mở tạo thành cơ sở tri thức công khai. Mọi manh mối đã mở đều **luôn đúng** bất kể chủ sở hữu thẻ là Criminal hay Innocent.
 
-## Đọc gì trước khi code?
+Người chơi (hoặc AI agent) chỉ được phép kết luận trạng thái của một ô khi phán quyết đó **được kéo theo logic (logical entailment)** từ tập tri thức công khai hiện tại. Khi phán quyết hợp lệ, thẻ sẽ được lật để mở thêm manh mối mới cho các bước suy luận tiếp theo cho tới khi giải trọn vẹn cả bảng.
 
-1. [Yêu cầu thầy và tiêu chí nghiệm thu](docs/REQUIREMENTS.md).
-2. [API chung v1](docs/API.md) và [format puzzle](docs/DATA_FORMAT.md).
-3. [Danh sách chức năng và bố cục GUI đề xuất](docs/GUI_PLAN.md).
-   [Hai extensions Nhân đã triển khai](docs/EXTENSIONS.md): PARITY và COUNT_COMPARE.
-4. Hướng dẫn của người phụ trách module; sau đó mới bắt đầu code.
+---
 
-API v1 ở đây là **baseline đề xuất để cả nhóm dùng chung**, chưa phải bằng chứng nhóm đã đồng ý. Nếu đổi chữ ký hàm, kiểu dữ liệu hoặc ý nghĩa kết quả, người 1 cập nhật contract và báo các thành viên liên quan trước khi ghép.
+## 2. Đặc điểm nổi bật
 
-API/schema gồm sáu core templates và hai extensions đã được Nhân triển khai. `Clue` có thêm `other_region` và `relation`; sáu core giữ nguyên ngữ nghĩa. Puzzle demo hai extensions: `puzzles/examples/example_extensions_3x3.json`.
+- **Tách biệt thông tin công khai và dữ liệu ẩn:** `GameEngine` quản lý toàn bộ đáp án và manh mối ẩn; `LogicAgent`, `CNFEncoder`, `DPLLSolver` và GUI chỉ nhận `PublicState` bất biến (`frozen dataclass` + `tuple`). Phán quyết thiếu căn cứ bị từ chối theo `NOT_PROVABLE` hoặc `CONTRADICTED` mà không làm lộ thẻ ẩn.
+- **CNF & DPLL SAT Solver:** Hỗ trợ 6 mẫu manh mối cơ bản (`FACT`, `SAME`, `DIFFERENT`, `EXACTLY`, `AT_LEAST`, `AT_MOST`) + 2 mẫu mở rộng (`PARITY`, `COUNT_COMPARE` với `EQ`/`LT`/`GT`) trên 4 loại vùng (`ROW`, `COLUMN`, `NEIGHBORS`, `EXPLICIT`); dùng Unit Propagation, Backtracking, kiểm chứng kéo theo bằng phản chứng và kiểm tra nghiệm duy nhất (`check_uniqueness`).
+- **Giao diện Pygame trực quan:** Gồm 4 màn hình (`Menu`, `Case Select`, `Tutorial`, `Game`) với 24 màn chơi sẵn + mở `.json` ngoài; hỗ trợ `Hint` không lộ đáp án, `Next Step`, `Auto Solve`, highlight vùng tham chiếu, chạy solver trên tiến trình nền (`multiprocessing`), cùng `Export Trace (JSON/CSV)` và `Export CNF (DIMACS)`.
 
-## Cấu trúc repo
+---
+
+## 3. Kiến trúc thư mục
 
 ```text
-main.py, app_controller.py   khởi động, ghép module và chuyển màn — người 4 + 1
-contracts/                  enum, dataclass, Protocol dùng chung — người 1 quản lý
-algorithms/                 DPLL độc lập với game — người 1
-logic/                      encoder và agent — người 2
-core/                       puzzle loader, regions, private GameEngine — người 3
-validation/                 semantic evaluator và kiểm tra dataset — người 3
-game/                       session, trace, background worker — người 1
-scenes/, ui/, assets/        khung các màn và thành phần GUI — người 4
-puzzles/examples/           JSON minh họa format, không phải bộ benchmark cuối
-puzzles/benchmark/          nhiều puzzle 3x3, 4x4 do người 3 xây dựng
-experiments/                khung chạy thực nghiệm — người 3
-tests/                      kiểm thử thuật toán, module và luồng tích hợp thật
-docs/                       API, yêu cầu, phân việc, kế hoạch GUI, QA
-outputs/                    kết quả chạy máy sinh ra, không commit
-report/                     khung báo cáo, số liệu/ảnh được chọn và video checklist
+griductive-solver/
+├── algorithms/                  # Thuật toán tìm kiếm thỏa mãn mệnh đề (SAT)
+│   └── dpll.py                  # DPLLSolver (Unit Propagation, Backtracking, Uniqueness)
+├── assets/                      # Tài nguyên giao diện (fonts/, sounds/, sprites/)
+├── contracts/                   # Hợp đồng dữ liệu bất biến & giao diện cổng giữa các mô-đun
+│   ├── models.py
+│   └── ports.py
+├── core/                        # Tầng luật chơi & quản lý dữ liệu ẩn
+│   ├── game_engine.py           # Kiểm duyệt phán quyết, lật thẻ, quản lý ẩn/hiện
+│   ├── puzzle_loader.py
+│   └── regions.py
+├── docs/                        # Tài liệu thiết kế (API.md, DATA_FORMAT.md, EXTENSIONS.md, QA.md...)
+├── experiments/                 # Mô-đun chạy benchmark, gom chỉ số & xuất CSV/JSON
+│   └── runner.py
+├── game/                        # Lớp phiên chơi, lắp ráp thành phần & chạy nền bất đồng bộ
+│   ├── factory.py
+│   ├── session.py
+│   └── worker.py                # Chạy phân tích SAT trên tiến trình nền (multiprocessing)
+├── logic/                       # Tầng suy luận mệnh đề (chỉ thấy PublicState)
+│   ├── agent.py                 # Kiểm tra entailment, sinh Hint và giải từng bước
+│   └── encoder.py               # Mã hóa PublicState -> CNF (6 mẫu cơ bản + 2 mở rộng)
+├── outputs/                     # Thư mục mặc định lưu kết quả thực nghiệm khi chạy
+├── puzzles/                     # Bộ dữ liệu màn chơi JSON
+│   ├── benchmark/               # 22 màn chơi thực nghiệm (10 bài 3x3, 8 bài 4x4, 4 bài 5x5)
+│   ├── examples/                # 2 màn chơi ví dụ khởi động
+│   └── README.md
+├── report/                      # Báo cáo & bằng chứng thực nghiệm lưu trữ
+│   └── evidence/                # Biểu đồ (charts/) và kết quả benchmark (experiments/)
+├── scenes/                      # Các màn hình của ứng dụng Pygame
+│   ├── base_scene.py
+│   ├── case_select_scene.py
+│   ├── game_scene.py
+│   ├── menu_scene.py
+│   └── tutorial_scene.py
+├── tests/                       # Bộ 110 kiểm thử tự động (unittest)
+├── ui/                          # Thành phần giao diện đồ họa (Pygame)
+│   ├── animations.py
+│   ├── app.py
+│   ├── board_view.py
+│   ├── clue_text.py
+│   ├── evidence_panel.py
+│   ├── file_dialogs.py
+│   ├── inspector_panel.py
+│   ├── theme.py
+│   └── trace_panel.py
+├── validation/                  # Thẩm định ngữ nghĩa độc lập & kiểm định bộ đề
+│   ├── puzzles.py
+│   └── semantics.py
+├── app_controller.py            # Điều phối phiên chơi, hộp thoại tệp, export & worker nền
+├── main.py                      # Điểm khởi chạy GUI & cờ kiểm tra --check
+├── README.md                    # Tài liệu giới thiệu và hướng dẫn dự án
+├── requirements.txt             # Thư viện phụ thuộc (pygame==2.6.1)
+└── run_experiments.py           # CLI chạy thực nghiệm benchmark
 ```
 
-## Làm song song trước khi module khác xong
+---
 
-| Người | Làm ngay | Chưa cần chờ |
-|---|---|---|
-| 1 | DPLL với CNF nhỏ tự tạo; thiết kế session/worker theo contract | Loader, GUI và dataset cuối |
-| 2 | Encoder từ `PublicState` tự tạo; agent với solver giả trong test | DPLL thật và engine hoàn chỉnh |
-| 3 | Loader/regions/engine; evaluator độc lập; chuẩn bị dataset và script thực nghiệm | GUI; benchmark thật chạy sau khi ghép |
-| 4 | Menu, bàn chơi, các panel với `PublicState`/`Analysis` giả | Engine và solver thật |
-| 5 | Checklist QA, khung report, biểu mẫu lỗi và kịch bản video | Bản game; kiểm thử/quay thật làm sau |
+## 4. Hướng dẫn cài đặt và khởi chạy
 
-Luồng ghép: **GUI → GameSession → LogicAgent → CNFEncoder → DPLLSolver**. Khi verdict được chứng minh, session gửi analysis hiện hành cho **GameEngine** để cập nhật trạng thái. Agent không nhận engine, puzzle hoặc đường dẫn JSON. GUI không tự xác định verdict.
+### Yêu cầu môi trường
+- **Python 3.11 trở lên** (nhóm kiểm thử chuẩn trên **Python 3.12**).
+- Thư viện `pygame==2.6.1` được khai báo trong `requirements.txt`.
 
-## Chạy chương trình
+### Các lệnh cài đặt 
 
-Dùng Python **3.11 trở lên**, nhóm nên thống nhất Python 3.12. Mở terminal ở thư mục có `main.py`:
+Clone repository (nếu chưa tải về) và mở terminal tại thư mục gốc chứa `main.py`, sau đó thực hiện các lệnh sau:
 
-```powershell
+```bash
+# 1. Cài đặt thư viện phụ thuộc
 python -m pip install -r requirements.txt
+
+# 2. Kiểm tra import và hợp đồng API
 python main.py --check
+
+# 3. Khởi chạy giao diện đồ họa (GUI)
 python main.py
 ```
 
-Lệnh cài thư viện lấy Pygame theo requirements. `--check` chỉ kiểm tra import/chữ ký, **không chứng minh backend đã hoàn thành**. `python main.py` mở GUI đã ghép. Nếu máy chưa có lệnh `python`, cài Python chuẩn hoặc chọn đúng interpreter có sẵn. Không ghi đường dẫn riêng của một máy vào repo.
+---
 
-`requirements.txt` đã khóa `pygame==2.6.1` theo nhánh GUI. Môi trường ảo, `.env`, cache và file tạm chỉ giữ ở máy cá nhân; `.gitignore` loại chúng khỏi repo.
+## 5. Cách điều khiển
 
-## Kiểm thử và thực nghiệm
+### Thao tác bằng chuột
+- **Chọn thẻ & highlight:** Nhấp thẻ úp để chọn và bấm **`Criminal`** / **`Innocent`**; nhấp manh mối ở `Public Evidence` (hoặc thẻ đã mở) để highlight vùng tham chiếu; dùng con lăn chuột để cuộn các danh sách.
+- **Thanh công cụ trên cùng (`Toolbar`):**
+  - `Load` / `Restart`: Mở tệp puzzle `.json` từ máy / chơi lại màn hiện tại.
+  - `Hint` / `Next Step`: Gợi ý bước chứng minh kế tiếp (không lộ đáp án) / để AI giải 1 bước.
+  - `Auto Solve / Pause` & `Speed (0.5x / 1x / 2x)`: Tự động giải liên tục, tạm dừng và chỉnh tốc độ.
+  - `Sound` / `Tutorial` / `Menu`: Bật-tắt âm thanh, xem hướng dẫn hoặc quay về màn hình chính.
+- **Nút đáy `TracePanel`:** `Export Trace` (`JSON`/`CSV`) và `Export CNF` (`DIMACS`).
 
-```powershell
-python -m pip install -r requirements.txt
+### Phím tắt trong màn hình chơi chính
+
+| Phím tắt | Chức năng |
+| :---: | :--- |
+| **`H`** | **Hint** — Gợi ý manh mối / nhân vật chứng minh được tiếp theo |
+| **`N`** | **Next Step** — Cho AI thực hiện 1 bước suy luận |
+| **`Space`** | **Auto Solve / Pause** — Bật hoặc tạm dừng chế độ tự động giải |
+| **`R`** | **Restart** — Chơi lại màn hiện tại |
+| **`C`** | Gửi phán quyết **Criminal** cho ô đang chọn |
+| **`I`** | Gửi phán quyết **Innocent** cho ô đang chọn |
+| **`Esc`** | Quay lại màn hình **Menu** |
+
+---
+
+## 6. Kiểm thử và chạy thực nghiệm
+
+### Lệnh chạy kiểm thử tự động (110 tests)
+```bash
 python -m unittest discover -s tests -v
-python main.py
+```
+
+### Lệnh chạy thực nghiệm
+
+```bash
+# Chạy đầy đủ bộ benchmark mặc định (22 bài × 3 lượt lặp = 66 lượt)
 python run_experiments.py
 ```
-
-Toàn bộ 104 test đã chạy đạt, không skip: DPLL, encoder, agent, extensions, session, worker, factory, engine, loader, evaluator và GUI. Có đối chiếu CNF với vét cạn/evaluator độc lập, kiểm tra vùng giao/rỗng, UNKNOWN/INCONSISTENT, timeout và restart/load khi worker đang chạy.
-
-Kiểm tra tích hợp ngày 28/11/2026: 18 puzzle benchmark 3x3/4x4/5x5 × 3 lượt, đủ 54/54 `SOLVED` và `UNIQUE`. Demo extensions cũng được kiểm tra với backend thật và Auto Solve qua worker GUI. Đây là kiểm tra tích hợp cấu hình `dpll_baseline`; nhóm vẫn cần thực nghiệm/nhận xét cho report theo đề.
-
-Kiểm tra riêng phần người 1:
-
-```powershell
-python -m unittest tests.test_dpll tests.test_integration tests.test_worker tests.test_factory -v
-```
-
-`tests/member1_data.py` là fixture nhỏ chỉ hỗ trợ FACT, phục vụ kiểm tra tích hợp với DPLL thật; không phải encoder/agent/engine hoàn chỉnh để nộp bài. `create_session` luôn nối module thật và báo lỗi nếu phần phụ thuộc chưa triển khai, không tự chuyển sang fixture.
-
-`tests/core_integration_data.py` là adapter sáu core chỉ dùng trong test hồi quy. `tests/test_real_component_integration.py` còn chạy cả 18 puzzle với encoder/agent production và Auto Solve demo extensions bằng worker thật. File này cũng kiểm tra GUI đưa Analysis vào cache session, không chạy SAT lần hai khi Hint/Submit. Factory và script thực nghiệm luôn dùng backend production.
-
-## Mốc tích hợp
-
-1. Chốt API/dữ liệu; ai cũng import được contract.
-2. DPLL chạy CNF nhỏ; encoder được so với semantic evaluator độc lập.
-3. Một puzzle 3x3 chạy xuyên suốt, đúng hai kiểu từ chối và không lộ clue ẩn.
-4. GUI đủ controls; Hint/Auto Solve/trace/metrics hoạt động; xử lý UNKNOWN/INCONSISTENT.
-5. Hoàn thiện dataset 3x3/4x4, chạy thực nghiệm, report và video.
-
-Không đợi gần hạn mới ghép. Mỗi PR tập trung vào module của mình; sửa API phải cập nhật docs cùng lúc.
-
-## Tham khảo và nộp bài
-
-- Cách tổ chức scaffold dựa trên ZIP Bloxorz mà nhóm cung cấp (commit `467598f61060871e68397da4e7fbc3092cdb460e`).
-- Đã xem repo Griductive mẫu tại [TranTai35/griductive-solver](https://github.com/TranTai35/griductive-solver), mốc `52c8a4d09a6ac15f13d76b03f58413e6c800afee`. Bộ khung này không chép phần triển khai game/thuật toán/GUI của repo đó.
-- Yêu cầu chính lấy từ đề Griductive do nhóm cung cấp; bảng đối chiếu nằm trong `docs/REQUIREMENTS.md`.
-- Người 5 xem [checklist nộp bài](report/SUBMISSION.md). Ghi nguồn tham khảo và cách dùng AI/prompts thực tế trong phụ lục; không tự tạo kết quả hoặc khai là chưa dùng nếu đã dùng.
+- Kết quả sinh ra sau khi chạy (`results.csv`, `summary.json`, `manifest.json`) sẽ được lưu tại thư mục `outputs/experiments/`.
+- Dữ liệu và biểu đồ thực nghiệm nằm trong thư mục [`report/evidence/`](report/evidence/).
